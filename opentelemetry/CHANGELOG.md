@@ -10,6 +10,8 @@
   into a normalized `HashMap` suitable for a child process's environment. Gated
   behind the `experimental_propagation_env_carrier` feature flag, as the
   underlying specification is not yet stable ([#3285][3285]).
+  `EnvironmentExtractor::new` skips variables whose name or value isn't valid
+  Unicode, rather than panicking.
 - `otel_info!`, `otel_warn!`, `otel_debug!`, and `otel_error!` macros now accept quoted-key fields
   (e.g. `"otel.component.type" = "value"`) for dotted attribute names.
 - **Added** `BoundGauge<T>` and `BoundUpDownCounter<T>` types (and the

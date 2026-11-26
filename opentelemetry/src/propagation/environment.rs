@@ -107,8 +107,15 @@ pub struct EnvironmentExtractor {
 impl EnvironmentExtractor {
     /// Create an extractor from a snapshot of the current process environment,
     /// keeping only variables whose names are already normalized.
+    ///
+    /// Variables whose name or value isn't valid Unicode are skipped, rather
+    /// than panicking as [`std::env::vars`] would: they can't be read through
+    /// [`Extractor::get`] anyway, and an unrelated variable shouldn't break
+    /// context propagation.
     pub fn new() -> Self {
-        std::env::vars().collect()
+        std::env::vars_os()
+            .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+            .collect()
     }
 }
 
@@ -266,6 +273,40 @@ mod tests {
         keys.sort_unstable();
         assert_eq!(keys, vec!["TRACEPARENT"]);
         assert_eq!(extractor.get("traceparent"), Some("value"));
+    }
+
+    #[test]
+    fn extractor_skips_non_unicode_environment() {
+        // Mutating the test runner's own environment is unsound with other
+        // tests running, so this probes a child process (this same test binary)
+        // with the environment under test.
+        const PROBE: &str = "OTEL_ENV_CARRIER_NON_UNICODE_PROBE";
+        if std::env::var_os(PROBE).is_some() {
+            let extractor = EnvironmentExtractor::new();
+            assert_eq!(extractor.get("traceparent"), Some("00-abc-def-01"));
+            assert_eq!(extractor.get("tracestate"), None);
+            return;
+        }
+        #[cfg(unix)]
+        {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt as _;
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "propagation::environment::tests::extractor_skips_non_unicode_environment",
+                ])
+                .env(PROBE, "1")
+                .env("TRACEPARENT", "00-abc-def-01")
+                // A propagation variable that isn't Unicode is as good as unset...
+                .env("TRACESTATE", OsStr::from_bytes(b"\xff"))
+                // ...and an unrelated one, name or value, is no concern of ours.
+                .env("UNRELATED", OsStr::from_bytes(b"\xff"))
+                .env(OsStr::from_bytes(b"UNRELATED_\xff"), "value")
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
     }
 
     #[test]
